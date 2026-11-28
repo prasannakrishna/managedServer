@@ -229,3 +229,132 @@ Open / needs a decision or an external dependency:
 - Refunds borne by a party whose money was already paid out are recovered from that party's next settlements; the buyer
   is paid when recovered (an instant-refund guarantee would need a platform float decision).
 - No Flyway migrations yet (ddl-auto=update on new, empty DBs).
+
+## 7. v2: org escrow wallets, contract-cycle settlement, credibility-based release
+
+Decisions (product owner): escrow **Model A** now (one pooled escrow account at the bank; per-org balances kept by
+Commart), built ready for **Model B** (bank virtual account per org). Money becomes available when the contract's return
+window ends. The inventory **financial owner** (seller by default; warehouse/store when the contract transfers ownership)
+receives sale proceeds, pays all its partners' invoices from them, and only then receives the remainder — and how much
+of the remainder is released depends on the owner's **credibility** (a farmer with prepaid annual subscriptions must
+not be able to take the money and disappear). Holding caps are by **value** only.
+v2 replaces the v1 rule "settle each party invoice to its issuer when paid" for buyer→owner invoices.
+
+### 7.1 Escrow wallet per org (financeService is the book of record in Model A)
+One wallet per org (party). Immutable `wallet_entries` (walletId, bucket, amount ±, refType, refId, eventId unique);
+bucket balances are sums. Buckets:
+- `UNEARNED` – buyer paid, goods/cycle not yet delivered (one-time orders until delivered; prepaid subscriptions per
+  undelivered cycle).
+- `PENDING` – delivered, inside the return window.
+- `AVAILABLE` – earned and cleared; used to pay the owner's liabilities.
+- `RESERVED` – earmarked for an instructed payout/partner payment (released back if the payout fails).
+- `ROLLING_RESERVE` – part of the owner's margin held back by credibility; released after `finance.release.reserve-hold-days` (30) if no open dispute.
+- `PAID_OUT` – cumulative payouts (memo).
+Commart system wallets: `COMMART-TAX` (TDS/TCS retained), `COMMART-REFUND-RESERVE`.
+Ledger: account 2100 keeps the party sub-ledger; wallet buckets are a dimension of 2100 lines (`bucket` column on
+journal lines for 2100) so the trial balance is unchanged; sum of all wallets == escrow bank balance (1100).
+
+### 7.2 Proceeds and earning
+- `payment.collected` for a buyer→owner invoice: credit owner wallet `UNEARNED` (per invoice line; if lines carry
+  `inventoryKey`, the owner is resolved per line from inventoryService
+  `GET /api/v1/inventory/{inventoryKey}/financial-owner` → `{ inventoryKey, ownerPartyId, ownerType, sellerId }`;
+  otherwise the invoice issuer is the owner).
+- Invoices may carry `subscriptionId` and `scheduledDeliveries` (n). Each `order.delivered` whose orderId matches the
+  invoice `orderRef` (or a cycle order of that subscription: event field `subscriptionId` when present) moves
+  invoiceTotal/n (last cycle takes the rounding remainder; one-time invoice: n=1) from UNEARNED → PENDING with
+  `availableAt = deliveredAt + returnWindowDays` (contract `disputeTerms.returnWindowDays`, default
+  `finance.settlement.default-days`). A scheduler moves PENDING → AVAILABLE when due.
+- Refunds/disputes act on the bucket the money is in (UNEARNED/PENDING first, then AVAILABLE, then Recovery as v1).
+
+### 7.3 Liabilities and contract cycles
+- Partner invoices (issuer = logistics/warehouse/store/delivery/other org, recipient = owner) become **payables** of the
+  owner, due on the partner contract's cycle: contractManager `paymentCycle` (NET_n → invoiceDate+n; ADVANCE/ON_DELIVERY
+  → immediate) — settlement run dates per party pair.
+- Settlement run (scheduler, per owner, when any payable is due): pay due payables FIFO by due date from AVAILABLE
+  (internal transfer owner → partner wallet AVAILABLE, then the partner's own payout run pays the partner out).
+  Shortfall: pay what is available, the rest stays due and carries forward; when the unpaid amount exceeds the contract
+  `creditLimit` or stays unpaid > `finance.payables.max-overdue-days` (30) → Recovery + debit note (v1 mechanism).
+- Owner payout run (owner's own cycle: `finance.payout.default-cycle-days` 15, or a contract/org setting): only when no
+  payable is due-and-unpaid. Payout = Release Engine result (7.4). Payout instruction → escrow (§7.5).
+
+### 7.4 Release Engine (credibility)
+Inputs (each via REST, 3 s timeout, missing → conservative default, all recorded on the release decision):
+- `reliability` R ∈[0,1] + band: catalogService `GET /api/catalog/sellers/{sellerId}/reliability`
+  (composite of SellerReliabilityScore across products, weighted by production volume; band from SellerReliabilityBand).
+- `community` C ∈[0,1]: feedService `GET /api/v1/feed/ratings/seller/{sellerId}` → verified-review rating across
+  communities normalised (avg/5), plus review count; < `finance.release.min-reviews` (5) → neutral 0.5.
+- `disputes` D ∈[0,1]: disputeService `GET /api/v1/disputes/party/{partyId}/stats?days=180` → faultRate
+  (disputes where party at fault / orders); D = 1 − min(1, faultRate × 5).
+- `shelfValue` S: inventoryService `GET /api/v1/inventory/owner/{ownerId}/value` → value of the owner's sellable stock
+  held in Commart-network custody (warehouse/store), at pricePerUnit.
+- `capacity`: catalogService subscription capacity for the owner's subscribed products; overcommitted → no advance.
+Credibility T = 0.5·R + 0.3·C + 0.2·D (weights configurable); band RED → T = 0; new seller (no data) → T = 0.3.
+Decision for available-after-liabilities A and wallet UNEARNED U:
+- Rolling reserve on earned money: hold `A × (1 − T) × finance.release.max-reserve-rate` (0.20) into ROLLING_RESERVE.
+- Advance against prepaid subscriptions (optional, only if not overcommitted and T ≥ `finance.release.min-advance-trust`
+  0.6): `min(U, U × T × finance.release.max-advance-rate (0.5) + S × finance.release.shelf-coverage (0.5))`, moved
+  UNEARNED → payout; recorded as `advanceReleased` and earned first by later deliveries.
+- Payout = A − reserve + advance (never negative). The decision (inputs, formula version, amounts) is stored as
+  `release_decisions` and shown on the statement.
+
+### 7.5 Escrow (escrowGatewayService) – Model A, ready for B
+- `EscrowBankAdapter` capabilities: `virtualAccounts`, `internalTransfer`, `splitPayout`, `refundToSource`,
+  `balanceEnquiry`. Simulated (dev) supports all; Axis placeholder; Cashfree (payouts only).
+- `escrow_virtual_accounts` (orgId, model A: internal id only; model B: bank VAN, IFSC, status). Created on
+  `org.wallet.opened` (financeService event when a wallet is first created).
+- New instruction topic `finance.payout.instructed` `{ eventId, payoutId, orgId, amount, currency, bankAccountRef?,
+  purpose (OWNER_PAYOUT|PARTNER_PAYOUT|REFUND|TAX), lines? }` → escrow executes (Model A: payout from pool; Model B:
+  VA→bank) → `escrow.payout.completed|failed`. Internal transfers (owner→partner) are book-only in Model A; in Model B
+  escrow calls the bank's VA-to-VA transfer (`finance.transfer.instructed` → `escrow.transfer.completed|failed`).
+- Daily reconciliation job: adapter balanceEnquiry (simulated = sum of holds − payouts) vs financeService
+  `GET /api/v1/finance/wallets/totals` (sum of all buckets except PAID_OUT); mismatch → `escrow.reconciliation.mismatch`
+  event + stored report; endpoint `GET /api/v1/escrow/reconciliation/latest`.
+- Payment holds from v1 stay (per payment); v1 per-invoice `finance.settlement.instructed` remains supported for
+  non-owner flows but buyer→owner invoices now settle through wallets.
+
+### 7.6 Holding caps (value)
+Holding contracts (SELLER_STORE, SELLER_WMS, STORE_WMS terms) gain `maxInventoryValueHeld` (₹). inventoryService checks on
+transfer/receipt into a facility: current value held for that owner at that facility (qty × pricePerUnit) + incoming ≤
+cap, else 409 with details (and an `inventory.holding_cap.exceeded` event). Cap lookup: contractManager `/active`.
+
+### 7.7 Contract event types and reverse logistics
+DisputeType + contract `disputeTerms.rules` gain THEFT, UNSOLD, EXPIRED, RETURN (in addition to DAMAGED, LOST, QUALITY,
+SHORT_DELIVERY, WRONG_ITEM, MISSED_SLA, BILLING_DISPUTE). A rule may carry `reverseLogistics: { action:
+RETURN_TO_OWNER|DISPOSE|LIQUIDATE|NONE, bearerRole }`; `dispute.resolved` carries it and disputeService also publishes
+`reverse.logistics.requested { eventId, disputeId, orderId, shipmentId, action, bearerPartyId, clauseRef }` for the
+workflow layer.
+
+### 7.8 Statement with unit economics
+`GET /api/v1/finance/wallets/{orgId}/statement?from=&to=` – bucket movements, payables paid, release decisions, payouts,
+plus per product sold: revenue, and costs from moneyService `GET /api/money/unit-economics/{productId}/view?sellerId=` (new, read-only; the existing GET recomputes and writes)
+(COGS, logistics, storage, store, delivery, promotion, tax) → margin per unit and total.
+
+### 7.9 v2 implementation status
+
+Built: financeService (wallets, earning, payables, payout runs, release engine, statement), escrowGatewayService
+(capabilities, virtual accounts A/B, payouts funded FIFO from holds, transfers, three-way reconciliation),
+catalogService (seller reliability endpoint), feedService (seller rating endpoint), inventoryService (financial-owner,
+owner stock value, value holding caps), moneyService (read-only unit economics view), contractManager
+(`maxInventoryValueHeld`, THEFT/UNSOLD/EXPIRED/RETURN, reverse logistics in rules), disputeService (new types,
+`reverse.logistics.requested`, party stats).
+
+Verified: unit + Postgres ITs per service (finance 168, escrow 52, inventory 96, catalog 15, feed 52, money 5,
+contractManager 49, dispute 59) and an isolated end-to-end run (real finance, escrow, payment, contractManager on an
+isolated Kafka; credibility inputs stubbed): farmer's annual subscription (3 deliveries, ₹3,540) lands in UNEARNED →
+carrier's ₹354 invoice becomes a payable → first delivery earns ₹1,180 → payable paid from the farmer's money → carrier
+paid out → farmer payout by credibility (T 0.92: reserve ₹13.22, advance ₹1,585.60, payout ₹2,398.38) → further payout
+runs do not advance more → statement shows per-unit cost ₹650 and margin ₹350 → reconciliation bank = escrow records =
+finance wallets → trial balance balanced.
+
+Decisions/deviations recorded:
+- The advance limit applies to the total advance outstanding (advanced, not yet earned), not per payout run
+  (`ReleaseFormula.decide(..., outstandingAdvance, ...)`); found in the end-to-end run.
+- Payables are created when the owner APPROVES a partner invoice.
+- Advance base is prepaid subscription money only; one-time order money is never advanced.
+- `finance.wallet.enabled=false` restores v1 per-invoice settlement for buyer invoices.
+- Dispute fault rate is per resolved dispute (disputeService has no order counts).
+- inventoryService maps facility → operator via `inventory.holding-cap.facility-operators.<facilityId>` (default:
+  facility id); Kafka receipts over the cap are recorded and flagged (`capExceeded`), REST moves/transfers get 409.
+- Escrow payout failure is final per payoutId (finance issues a new payout); a bank timeout needs a status lookup in
+  the real adapter before marking it failed (TODO for Axis).
+- GST on buyer invoices flows into the owner's proceeds (owner remits its own GST); no tax split in the wallet path.
