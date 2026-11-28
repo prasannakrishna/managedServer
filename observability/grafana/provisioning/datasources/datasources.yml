@@ -1,0 +1,79 @@
+# =============================================================================
+# Grafana datasources — auto-provisioned on startup.
+# All four LGTM backends are pre-wired, including the trace-to-logs and
+# trace-to-metrics correlation links so you can click through in Grafana.
+# =============================================================================
+
+apiVersion: 1
+
+datasources:
+
+  # ── Prometheus (metrics) ──────────────────────────────────────────────────
+  - name: Prometheus
+    type: prometheus
+    uid: prometheus
+    url: http://prometheus:9090
+    access: proxy
+    isDefault: true
+    jsonData:
+      timeInterval: 15s
+      exemplarTraceIdDestinations:
+        # Click an exemplar on a metric chart → jump to the trace in Tempo
+        - name: traceId
+          datasourceUid: tempo
+
+  # ── Tempo (traces) ────────────────────────────────────────────────────────
+  - name: Tempo
+    type: tempo
+    uid: tempo
+    url: http://tempo:3200
+    access: proxy
+    jsonData:
+      httpMethod: GET
+      serviceMap:
+        datasourceUid: prometheus    # enables service-graph panel
+      nodeGraph:
+        enabled: true
+      search:
+        hide: false
+      lokiSearch:
+        datasourceUid: loki          # trace → logs correlation
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: -1m
+        spanEndTimeShift:   1m
+        tags:
+          - key: service.name
+            value: app
+        filterByTraceID: true
+        filterBySpanID:  false
+        customQuery: true
+        query: '{app="${__span.tags["service.name"]}"} | json | traceId="${__trace.traceId}"'
+      tracesToMetrics:
+        datasourceUid: prometheus
+        tags:
+          - key: service.name
+            value: service_name
+        queries:
+          - name: "Request rate"
+            query: 'sum(rate(traces_spanmetrics_calls_total{$$__tags}[5m]))'
+          - name: "Error rate"
+            query: 'sum(rate(traces_spanmetrics_calls_total{$$__tags,status_code="STATUS_CODE_ERROR"}[5m]))'
+          - name: "p99 latency"
+            query: 'histogram_quantile(0.99, sum(rate(traces_spanmetrics_duration_milliseconds_bucket{$$__tags}[5m])) by (le))'
+
+  # ── Loki (logs) ───────────────────────────────────────────────────────────
+  - name: Loki
+    type: loki
+    uid: loki
+    url: http://loki:3100
+    access: proxy
+    jsonData:
+      derivedFields:
+        # Auto-detect traceId field in JSON logs → clickable link to Tempo
+        - name: traceId
+          matcherType: label
+          matcherRegex: traceId
+          url: "${__value.raw}"
+          datasourceUid: tempo
+          urlDisplayLabel: "View trace in Tempo"

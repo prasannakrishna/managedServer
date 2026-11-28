@@ -1,0 +1,52 @@
+# =============================================================================
+# loki-config.yml  —  Grafana Loki (log aggregation)
+# =============================================================================
+
+auth_enabled: false
+
+server:
+  http_listen_port: 3100
+  grpc_listen_port: 9096
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /var/loki
+  storage:
+    filesystem:
+      chunks_directory: /var/loki/chunks
+      rules_directory:  /var/loki/rules
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+
+# Run as root inside container so it can create /var/loki subdirectories
+
+query_range:
+  results_cache:
+    cache:
+      embedded_cache:
+        enabled: true
+        max_size_mb: 100
+
+schema_config:
+  configs:
+    - from: 2024-01-01
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+limits_config:
+  # Allow querying up to 30 days of logs
+  max_query_lookback: 720h
+  retention_period: 720h
+  # Allow high-cardinality label queries during development
+  max_label_names_per_series: 30
+  reject_old_samples: true
+  reject_old_samples_max_age: 168h   # reject logs older than 7 days
+
+ruler:
+  alertmanager_url: http://localhost:9093

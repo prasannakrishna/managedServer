@@ -1,0 +1,349 @@
+# =============================================================================
+# prometheus.yml  —  Central scrape config for all SCM microservices
+#
+# ── To onboard a new service ──────────────────────────────────────────────────
+# 1. Add a new job block in the "SCM Microservices" section below
+# 2. Reload Prometheus without restarting:
+#      curl -X POST http://localhost:9090/-/reload
+#
+# ── Port map (from config-server dev profiles + local configs) ────────────────
+#   allocationService       8109    auditService           8102
+#   authService             8097    carrierNetworkService  8104
+#   carrierService          8106    cartManager            8091
+#   catalogService          8089    communityManager       8081
+#   customerService         8082    feedService            8101
+#   financeService          8094    inventoryService       8083
+#   labelGenerator          8103    locationManager        8105
+#   moneyService            8111    notificationService    8096
+#   orderGroupingService    8088    orderService           8084
+#   packingManager          8100    packingService         8114
+#   paymentService          8085    pricingService         8116
+#   repackingService        8117    sellerService          8124
+#   shipmentService         8086    shipmentPackageService 8080
+#   spaceService            8112    storeManager           8107
+#   storeService            8092    timeService            8110
+#   transportPlanner        8108    userService            8087
+#   wmsService              8095    workflowOrchestratorService 8115
+#   workflowService         8113    aiService (Python)     8099
+#
+# NOTE: Some services share ports (not all run simultaneously in local dev).
+# =============================================================================
+
+global:
+  scrape_interval:     15s
+  evaluation_interval: 15s
+  external_labels:
+    cluster: local
+
+scrape_configs:
+
+  # ── Infrastructure ──────────────────────────────────────────────────────────
+  - job_name: prometheus
+    static_configs:
+      - targets: [localhost:9090]
+
+  - job_name: otel-collector
+    static_configs:
+      - targets: [otel-collector:8889]
+
+  # ── SCM Microservices ───────────────────────────────────────────────────────
+  # Each service is scraped directly at /actuator/prometheus.
+  # This provides a fallback even when the OTLP push pipeline is down.
+  # The service_name label makes Grafana dashboards filter by service.
+
+  - job_name: allocation-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8109]
+    relabel_configs:
+      - target_label: service_name
+        replacement: allocationService
+
+  - job_name: audit-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8102]
+    relabel_configs:
+      - target_label: service_name
+        replacement: auditService
+
+  - job_name: auth-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8097]
+    relabel_configs:
+      - target_label: service_name
+        replacement: authService
+
+  - job_name: carrier-network-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8104]
+    relabel_configs:
+      - target_label: service_name
+        replacement: carrierNetworkService
+
+  - job_name: carrier-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8106]
+    relabel_configs:
+      - target_label: service_name
+        replacement: carrierService
+
+  - job_name: cart-manager
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8091]
+    relabel_configs:
+      - target_label: service_name
+        replacement: cartManager
+
+  - job_name: catalog-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8089]
+    relabel_configs:
+      - target_label: service_name
+        replacement: catalogService
+
+  - job_name: community-manager
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8081]
+    relabel_configs:
+      - target_label: service_name
+        replacement: communityManager
+
+  - job_name: customer-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8082]
+    relabel_configs:
+      - target_label: service_name
+        replacement: customerService
+
+  - job_name: feed-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8101]
+    relabel_configs:
+      - target_label: service_name
+        replacement: feedService
+
+  - job_name: finance-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8094]
+    relabel_configs:
+      - target_label: service_name
+        replacement: financeService
+
+  - job_name: inventory-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8083]
+    relabel_configs:
+      - target_label: service_name
+        replacement: inventoryService
+
+  - job_name: label-generator
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8103]
+    relabel_configs:
+      - target_label: service_name
+        replacement: labelGenerator
+
+  - job_name: location-manager
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8105]
+    relabel_configs:
+      - target_label: service_name
+        replacement: locationManager
+
+  - job_name: money-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8111]
+    relabel_configs:
+      - target_label: service_name
+        replacement: moneyService
+
+  - job_name: notification-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8096]
+    relabel_configs:
+      - target_label: service_name
+        replacement: notificationService
+
+  - job_name: order-grouping-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8088]
+    relabel_configs:
+      - target_label: service_name
+        replacement: orderGroupingService
+
+  - job_name: order-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8084]
+    relabel_configs:
+      - target_label: service_name
+        replacement: orderService
+
+  - job_name: packing-manager
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8100]
+    relabel_configs:
+      - target_label: service_name
+        replacement: packingManager
+
+  - job_name: packing-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8114]
+    relabel_configs:
+      - target_label: service_name
+        replacement: packingService
+
+  - job_name: payment-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8085]
+    relabel_configs:
+      - target_label: service_name
+        replacement: paymentService
+
+  - job_name: pricing-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8116]
+    relabel_configs:
+      - target_label: service_name
+        replacement: pricingService
+
+  - job_name: repacking-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8117]
+    relabel_configs:
+      - target_label: service_name
+        replacement: repackingService
+
+  - job_name: seller-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8124]
+    relabel_configs:
+      - target_label: service_name
+        replacement: sellerService
+
+  - job_name: shipment-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8086]
+    relabel_configs:
+      - target_label: service_name
+        replacement: shipmentService
+
+  - job_name: shipment-package-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8080]
+    relabel_configs:
+      - target_label: service_name
+        replacement: shipmentPackageService
+
+  - job_name: space-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8112]
+    relabel_configs:
+      - target_label: service_name
+        replacement: spaceService
+
+  - job_name: store-manager
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8107]
+    relabel_configs:
+      - target_label: service_name
+        replacement: storeManager
+
+  - job_name: store-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8092]
+    relabel_configs:
+      - target_label: service_name
+        replacement: storeService
+
+  - job_name: time-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8110]
+    relabel_configs:
+      - target_label: service_name
+        replacement: timeService
+
+  - job_name: transport-planner
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8108]
+    relabel_configs:
+      - target_label: service_name
+        replacement: transportPlanner
+
+  - job_name: user-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8087]
+    relabel_configs:
+      - target_label: service_name
+        replacement: userService
+
+  - job_name: wms-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8095]
+    relabel_configs:
+      - target_label: service_name
+        replacement: wmsService
+
+  - job_name: workflow-orchestrator-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8115]
+    relabel_configs:
+      - target_label: service_name
+        replacement: workflowOrchestratorService
+
+  - job_name: workflow-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8113]
+    relabel_configs:
+      - target_label: service_name
+        replacement: workflowService
+
+  # ── AI Service (Python / FastAPI — uses prometheus_client) ──────────────────
+  - job_name: ai-service
+    metrics_path: /metrics
+    static_configs:
+      - targets: [host.docker.internal:8099]
+    relabel_configs:
+      - target_label: service_name
+        replacement: aiService
+
+  - job_name: supplymate-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8118]
+    relabel_configs:
+      - target_label: service_name
+        replacement: supplyMateService

@@ -1,0 +1,114 @@
+# =============================================================================
+# SCM Shared LGTM Observability Stack
+#
+# One central stack receives telemetry from ALL SCM microservices.
+# Services publish via @EnableObservability — no per-service infra needed.
+#
+#  Service              Port    Purpose
+#  ───────────────────  ──────  ───────────────────────────────────────────────
+#  otel-collector       4317    OTLP gRPC receiver  (from any SCM service)
+#                       4318    OTLP HTTP receiver  (Spring Boot default)
+#                       8889    Collector self-metrics (scraped by Prometheus)
+#  tempo                3200    Trace query API     (Grafana datasource)
+#  loki                 3100    Log push + query    (Grafana datasource + Loki4j)
+#  prometheus           9090    Metrics query UI    (Grafana datasource)
+#  grafana              3000    Dashboard UI        → http://localhost:3000
+#
+# Start:  docker compose up -d          (from this directory)
+# Stop:   docker compose down
+# Reload prometheus after adding a service:  curl -X POST http://localhost:9090/-/reload
+#
+# To onboard a new service:
+#   1. Add the service job to prometheus.yml
+#   2. Drop a <service>-dashboard.json into grafana/provisioning/dashboards/
+#   3. Reload prometheus (see above) — Grafana picks up new dashboards automatically
+# =============================================================================
+
+services:
+
+  # ── OpenTelemetry Collector ─────────────────────────────────────────────────
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.96.0
+    container_name: otel-collector
+    command: ["--config=/etc/otel/config.yml"]
+    volumes:
+      - ./otel-collector-config.yml:/etc/otel/config.yml
+    ports:
+      - "4317:4317"    # OTLP gRPC
+      - "4318:4318"    # OTLP HTTP  ← Spring Boot sends here
+      - "8889:8889"    # Collector self-metrics (moved off 8888 — used by Config Server)
+    depends_on:
+      - tempo
+      - prometheus
+    restart: unless-stopped
+
+  # ── Tempo (distributed traces) ──────────────────────────────────────────────
+  tempo:
+    image: grafana/tempo:2.4.1
+    container_name: tempo
+    user: "0"
+    command: ["-config.file=/etc/tempo/config.yml"]
+    volumes:
+      - ./tempo-config.yml:/etc/tempo/config.yml
+      - tempo_data:/var/tempo
+    ports:
+      - "3200:3200"    # HTTP query API (Grafana datasource)
+      - "4317"         # OTLP gRPC from collector (internal only)
+    restart: unless-stopped
+
+  # ── Loki (logs) ─────────────────────────────────────────────────────────────
+  loki:
+    image: grafana/loki:3.0.0
+    container_name: loki
+    user: "0"           # run as root so it can create /var/loki subdirectories
+    command: ["-config.file=/etc/loki/config.yml"]
+    volumes:
+      - ./loki-config.yml:/etc/loki/config.yml
+      - loki_data:/var/loki
+    ports:
+      - "3100:3100"    # HTTP push + query  ← Loki4j appender sends here
+    restart: unless-stopped
+
+  # ── Prometheus (metrics) ────────────────────────────────────────────────────
+  prometheus:
+    image: prom/prometheus:v2.51.1
+    container_name: prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=15d"
+      - "--web.enable-remote-write-receiver"    # accept push from OTel Collector
+      - "--web.enable-lifecycle"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
+    restart: unless-stopped
+
+  # ── Grafana (visualization) ─────────────────────────────────────────────────
+  grafana:
+    image: grafana/grafana:10.4.1
+    container_name: grafana
+    environment:
+      # Anonymous access for local dev — disable in production
+      GF_AUTH_ANONYMOUS_ENABLED:    "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE:   "Admin"
+      GF_AUTH_DISABLE_LOGIN_FORM:   "false"
+      GF_FEATURE_TOGGLES_ENABLE:    "traceqlEditor traceQLStreaming metricsSummary"
+      GF_SERVER_HTTP_PORT:          "3000"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "3000:3000"    # → http://localhost:3000  (admin / admin)
+    depends_on:
+      - prometheus
+      - tempo
+      - loki
+    restart: unless-stopped
+
+volumes:
+  tempo_data:
+  loki_data:
+  prometheus_data:
+  grafana_data:

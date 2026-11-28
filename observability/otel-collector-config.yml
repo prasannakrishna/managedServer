@@ -1,0 +1,74 @@
+# =============================================================================
+# otel-collector-config.yml
+#
+# OpenTelemetry Collector receives OTLP (HTTP + gRPC) from sellerService and
+# fans out to the right backend:
+#   Traces  → Tempo
+#   Metrics → Prometheus (via remote_write)
+#   Logs    → (Loki4j appender sends directly; collector is traces+metrics only)
+# =============================================================================
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318   # Spring Boot uses HTTP by default
+
+processors:
+  # Batch before exporting — reduces network round trips
+  batch:
+    timeout: 5s
+    send_batch_size: 1024
+
+  # Add resource attributes to all telemetry
+  resource:
+    attributes:
+      - key: collector.version
+        value: "0.96"
+        action: insert
+
+  # Drop internal Prometheus scrape spans to reduce noise
+  filter/drop_health:
+    traces:
+      span:
+        - 'attributes["http.target"] == "/actuator/health"'
+        - 'attributes["http.target"] == "/actuator/prometheus"'
+
+exporters:
+  # ── Traces → Tempo ─────────────────────────────────────────────────────────
+  otlp/tempo:
+    endpoint: tempo:4317
+    tls:
+      insecure: true
+
+  # ── Metrics → Prometheus remote_write ──────────────────────────────────────
+  prometheusremotewrite:
+    endpoint: http://prometheus:9090/api/v1/write
+    tls:
+      insecure: true
+    resource_to_telemetry_conversion:
+      enabled: true   # converts resource attributes to metric labels
+
+  # ── Debug: log a summary to collector stdout (useful during development) ───
+  logging:
+    verbosity: basic
+    sampling_initial: 5
+    sampling_thereafter: 100
+
+service:
+  telemetry:
+    metrics:
+      address: 0.0.0.0:8889   # moved off 8888 — that port is used by Config Server
+
+  pipelines:
+    traces:
+      receivers:  [otlp]
+      processors: [batch, filter/drop_health]
+      exporters:  [otlp/tempo, logging]
+
+    metrics:
+      receivers:  [otlp]
+      processors: [batch, resource]
+      exporters:  [prometheusremotewrite, logging]

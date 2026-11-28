@@ -1,0 +1,16 @@
+apiVersion: 1
+
+# Grafana auto-loads every *.json file in this directory.
+# To add a new service dashboard: drop <service-name>-dashboard.json here.
+# No restart needed — Grafana polls for new files every 10 seconds.
+
+providers:
+  - name: SCM Services
+    orgId: 1
+    folder: SCM Services
+    type: file
+    disableDeletion: false
+    editable: true
+    updateIntervalSeconds: 10
+    options:
+      path: /etc/grafana/provisioning/dashboards

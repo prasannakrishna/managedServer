@@ -1,0 +1,54 @@
+# =============================================================================
+# tempo-config.yml  —  Grafana Tempo (distributed tracing backend)
+# =============================================================================
+
+server:
+  http_listen_port: 3200
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc:          # receives from OTel Collector
+        http:
+
+ingester:
+  max_block_duration: 5m   # flush traces to storage every 5 minutes
+
+compactor:
+  compaction:
+    block_retention: 72h   # keep traces for 3 days (increase in production)
+
+storage:
+  trace:
+    backend: local
+    local:
+      path: /var/tempo/traces
+    wal:
+      path: /var/tempo/wal
+
+# Expose a query frontend so Grafana can search traces
+query_frontend:
+  search:
+    duration_slo: 5s
+    throughput_bytes_slo: 1.073741824e+09
+  trace_by_id:
+    duration_slo: 5s
+
+metrics_generator:
+  # Generate span metrics (RED: rate, error rate, duration) automatically
+  # These appear as metrics in Prometheus so you can alert on p99 latency
+  registry:
+    external_labels:
+      source: tempo
+      cluster: local
+  storage:
+    path: /var/tempo/generator/wal
+  processor:
+    service_graphs: {}
+    span_metrics: {}
+
+overrides:
+  defaults:
+    metrics_generator:
+      processors: [service-graphs, span-metrics]

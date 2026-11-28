@@ -1,0 +1,123 @@
+{
+  "title": "SCM Services — All Services",
+  "uid": "scm-all-services",
+  "tags": ["scm", "overview", "lgtm"],
+  "timezone": "browser",
+  "schemaVersion": 38,
+  "refresh": "30s",
+  "time": { "from": "now-1h", "to": "now" },
+
+  "templating": {
+    "list": [
+      {
+        "name": "service",
+        "label": "Service",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "query": {
+          "query": "label_values(jvm_memory_used_bytes{job!~\".*-.*\"}, job)",
+          "refId": "StandardVariableQuery"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "multi": false,
+        "includeAll": false,
+        "current": {}
+      }
+    ]
+  },
+
+  "panels": [
+
+    { "id": 1,
+      "type": "stat", "title": "HTTP Request Rate (req/s)",
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "sum(rate(http_server_requests_milliseconds_count{job=\"$service\"}[1m]))", "legendFormat": "req/s" }],
+      "options": { "colorMode": "background", "graphMode": "area" },
+      "fieldConfig": { "defaults": { "unit": "reqps", "color": { "mode": "thresholds" },
+        "thresholds": { "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 100 }, { "color": "red", "value": 500 }] } } }
+    },
+
+    { "id": 2,
+      "type": "stat", "title": "Error Rate (%)",
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "100 * sum(rate(http_server_requests_milliseconds_count{job=\"$service\",outcome=~\"SERVER_ERROR|CLIENT_ERROR\"}[1m])) / sum(rate(http_server_requests_milliseconds_count{job=\"$service\"}[1m]))", "legendFormat": "error %" }],
+      "options": { "colorMode": "background" },
+      "fieldConfig": { "defaults": { "unit": "percent", "color": { "mode": "thresholds" },
+        "thresholds": { "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 1 }, { "color": "red", "value": 5 }] } } }
+    },
+
+    { "id": 3,
+      "type": "stat", "title": "p99 Latency (ms)",
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "histogram_quantile(0.99, sum(rate(http_server_requests_milliseconds_bucket{job=\"$service\"}[1m])) by (le))", "legendFormat": "p99" }],
+      "options": { "colorMode": "background" },
+      "fieldConfig": { "defaults": { "unit": "ms", "color": { "mode": "thresholds" },
+        "thresholds": { "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 500 }, { "color": "red", "value": 2000 }] } } }
+    },
+
+    { "id": 4,
+      "type": "stat", "title": "JVM Heap Used",
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "sum(jvm_memory_used_bytes{job=\"$service\",area=\"heap\"})", "legendFormat": "heap" }],
+      "fieldConfig": { "defaults": { "unit": "bytes" } }
+    },
+
+    { "id": 5,
+      "type": "timeseries", "title": "HTTP Request Rate by Endpoint",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "sum by (uri) (rate(http_server_requests_milliseconds_count{job=\"$service\"}[1m]))", "legendFormat": "{{uri}}" }],
+      "fieldConfig": { "defaults": { "unit": "reqps" } }
+    },
+
+    { "id": 6,
+      "type": "timeseries", "title": "Latency Percentiles — p50 / p95 / p99 (ms)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum(rate(http_server_requests_milliseconds_bucket{job=\"$service\"}[1m])) by (le))", "legendFormat": "p50" },
+        { "expr": "histogram_quantile(0.95, sum(rate(http_server_requests_milliseconds_bucket{job=\"$service\"}[1m])) by (le))", "legendFormat": "p95" },
+        { "expr": "histogram_quantile(0.99, sum(rate(http_server_requests_milliseconds_bucket{job=\"$service\"}[1m])) by (le))", "legendFormat": "p99" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "ms" } }
+    },
+
+    { "id": 7,
+      "type": "timeseries", "title": "JVM Memory — Heap vs Non-Heap",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "sum(jvm_memory_used_bytes{job=\"$service\",area=\"heap\"})",     "legendFormat": "heap used" },
+        { "expr": "sum(jvm_memory_max_bytes{job=\"$service\",area=\"heap\"})",      "legendFormat": "heap max" },
+        { "expr": "sum(jvm_memory_used_bytes{job=\"$service\",area=\"nonheap\"})", "legendFormat": "non-heap used" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "bytes" } }
+    },
+
+    { "id": 8,
+      "type": "timeseries", "title": "JVM Threads",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "jvm_threads_live_threads{job=\"$service\"}",   "legendFormat": "live" },
+        { "expr": "jvm_threads_daemon_threads{job=\"$service\"}", "legendFormat": "daemon" },
+        { "expr": "jvm_threads_peak_threads{job=\"$service\"}",  "legendFormat": "peak" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" } }
+    },
+
+    { "id": 9,
+      "type": "logs", "title": "Application Logs",
+      "gridPos": { "h": 10, "w": 24, "x": 0, "y": 20 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [{ "expr": "{app=\"$service\"}", "legendFormat": "" }],
+      "options": { "showTime": true, "showLabels": false, "wrapLogMessage": true, "sortOrder": "Descending" }
+    }
+
+  ]
+}

@@ -1,0 +1,81 @@
+services:
+
+  # ── Elasticsearch ────────────────────────────────────────────────────────────
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.11.1
+    container_name: elasticsearch
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - ES_JAVA_OPTS=-Xms512m -Xmx512m
+      - http.cors.enabled=true
+      - http.cors.allow-origin=http://localhost:8090
+      - http.cors.allow-headers=X-Requested-With,Content-Type,Content-Length,Authorization
+    ports:
+      - "9200:9200"
+      - "9300:9300"
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - |
+          curl -s http://localhost:9200/_cluster/health \
+          | grep -qE '"status":"(green|yellow)"'
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 30s
+
+  # ── One-time setup: sets kibana_system password ───────────────────────────────
+  setup:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.11.1
+    container_name: es-setup
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    restart: "no"
+    entrypoint: >
+      bash -c '
+        echo ">>> Setting kibana_system password...";
+        curl -s -u elastic:changeme123 \
+          -X POST http://elasticsearch:9200/_security/user/kibana_system/_password \
+          -H "Content-Type: application/json" \
+          -d "{\"password\":\"changeme123\"}";
+        echo "";
+        echo ">>> Done.";
+      '
+
+  # ── Kibana ───────────────────────────────────────────────────────────────────
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.11.1
+    container_name: kibana
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+      setup:
+        condition: service_completed_successfully
+    ports:
+      - "5601:5601"
+    tmpfs:
+      # Mount Node.js bytecode cache in RAM — avoids 100GB+ of Docker overlay I/O on first boot
+      - /usr/share/kibana/node_modules/.cache:size=1g,mode=1777
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+      - ELASTICSEARCH_USERNAME=kibana_system
+      - ELASTICSEARCH_PASSWORD=changeme123
+      - SERVER_HOST=0.0.0.0
+      - NODE_OPTIONS=--max-old-space-size=2048
+      - LOGGING_ROOT_LEVEL=info
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - curl -s http://localhost:5601/api/status | grep -q "available"
+      interval: 15s
+      timeout: 10s
+      retries: 30
+      start_period: 120s
+
+volumes:
+  es_data:
+    driver: local
